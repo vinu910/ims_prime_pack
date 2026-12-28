@@ -62,7 +62,7 @@ const match=(text,q)=>q.toLowerCase().split(/\s+/).every(w=>text.toLowerCase().i
 const say=m=>$('msg').textContent=m;
 const card=(a,b,c,d,bad,link='')=>`<div class="card ${bad?'bad':''}"><div><b>${esc(a)}</b><small>${esc(b)}</small>${/^https:/.test(link)?`<a href="${esc(link)}" target="_blank">Open Form</a>`:''}</div><div style="text-align:right"><b>${c}</b><small>${esc(d)}</small></div></div>`;
 // Yahan apna Web app URL paste karo (/exec par khatam hota hai)
-const API_URL='https://script.google.com/macros/s/AKfycbxOgmHiBHT0DJYgtHEQnea2aNKuHtCVTAOXC_bVrSXjc_Ef2FNjjaN6cuKRtbU92JDqxA/exec';
+const API_URL='https://script.google.com/macros/s/AKfycbwC93hMU20YpAjiGPfyTBahwKxGLpLrLo48yY_gzt65AtUKZCqYgB-nQxAgdg67Cu2_Qg/exec';
 function run(ok,fail){
   const stop=m=>{say(m);fail();};
   fetch(API_URL,{method:'POST',body:'getData'})
