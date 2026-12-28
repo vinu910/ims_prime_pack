@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reel Stock IMS</title>
+<style>
+:root{--ink:#17324d;--bg:#eef2f5;--line:#cbd5de;--kraft:#b7793b;--bad:#b3261e}
+*{box-sizing:border-box}
+body{margin:0 0 72px;background:var(--bg);color:var(--ink);font:16px system-ui,sans-serif}
+header{background:var(--ink);color:#fff;padding:14px;border-bottom:5px solid var(--kraft);font-size:20px;font-weight:700}
+main{max-width:900px;margin:auto;padding:12px}
+input,select,button{font:inherit;width:100%;min-height:46px;padding:9px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--ink)}
+label{display:block;margin-bottom:10px;font-size:14px}
+button{cursor:pointer;font-weight:600}
+.go{background:var(--ink);color:#fff}
+.row{display:flex;gap:8px;margin-bottom:10px}
+.card{background:#fff;border-left:5px solid var(--kraft);border-radius:6px;padding:10px 12px;margin-bottom:8px;display:flex;justify-content:space-between;gap:8px}
+.card.bad{border-color:var(--bad)}
+small{display:block;color:#5d6f80}
+#msg{padding:8px 0;font-weight:600}
+.wrap{overflow:auto;background:#fff}
+table{border-collapse:collapse;width:100%;white-space:nowrap;font-size:14px}
+td,th{border:1px solid var(--line);padding:7px;text-align:right}
+th,td:first-child{background:#dde7ee}
+td:first-child{position:sticky;left:0}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#fff;border-top:1px solid var(--line)}
+nav button{border:0;border-radius:0;min-height:62px;font-size:14px}
+nav button.on{background:var(--ink);color:#fff}
+[hidden]{display:none!important}
+.sheet{max-height:62vh}
+.sheet td,.sheet th{text-align:center;padding:9px 5px;border-color:#444}
+.sheet th{position:sticky;top:0;z-index:1;background:#f4cccc;white-space:normal}
+.sheet td:first-child{background:#fff;text-align:left;z-index:0}
+.sheet th:first-child{left:0;z-index:2}
+.sheet .has{background:#b4a7d6}.sheet .nil{background:#ea9999}
+.sheet a{display:inline-block;padding:4px;font-weight:700}
+</style></head><body>
+<header>Reel Stock IMS</header>
+<main>
+<div id="msg" aria-live="polite">Data load ho raha hai...</div>
+<section id="stock">
+  <div class="row"><input id="q" placeholder="Search: SKU, size, GSM"><button id="refresh" style="width:110px">Refresh</button></div>
+  <div class="row"><select id="fsku"></select><select id="fgsm"></select></div>
+  <div class="row"><button id="zero">0 stock wale chhupao</button></div>
+  <div id="list"></div>
+</section>
+<section id="hist" hidden>
+  <div class="row"><label style="flex:1">Start date<input id="from" type="date"></label><label style="flex:1">End date<input id="to" type="date"></label></div>
+  <div class="row"><select id="per"><option value="all">Sab data</option><option value="day">Aaj</option><option value="week">Is hafte</option><option value="month">Is mahine</option><option value="range">Apni date</option></select></div>
+  <div class="row"><input id="hq" placeholder="Search: SKU, In, Out"></div>
+  <div id="hsum"></div><div class="wrap sheet" id="hlist"></div></section>
+<section id="dash" hidden><div class="row"><button id="csv">CSV download</button></div><h3>Reels (laal = max level se kam)</h3><div class="wrap"><table id="tr"></table></div><h3>Stock kg</h3><div class="wrap"><table id="t"></table></div></section>
+</main>
+<nav><button data-v="stock" class="on">Stock</button><button data-v="hist">History</button><button data-v="dash">Dashboard</button></nav>
+<script>
+const $=i=>document.getElementById(i), ORDER=[100,140,200,230,120,250];
+let D={stock:[],history:[]};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const num=n=>n?n.toLocaleString('en-IN',{maximumFractionDigits:1}):'-';
+const sum=a=>a.reduce((t,r)=>t+r.stock,0);
+const match=(text,q)=>q.toLowerCase().split(/\s+/).every(w=>text.toLowerCase().includes(w));
+const say=m=>$('msg').textContent=m;
+const card=(a,b,c,d,bad,link='')=>`<div class="card ${bad?'bad':''}"><div><b>${esc(a)}</b><small>${esc(b)}</small>${/^https:/.test(link)?`<a href="${esc(link)}" target="_blank">Open Form</a>`:''}</div><div style="text-align:right"><b>${c}</b><small>${esc(d)}</small></div></div>`;
+// Yahan apna Web app URL paste karo (/exec par khatam hota hai)
+const API_URL='https://script.google.com/macros/s/AKfycbxOgmHiBHT0DJYgtHEQnea2aNKuHtCVTAOXC_bVrSXjc_Ef2FNjjaN6cuKRtbU92JDqxA/exec';
+function run(ok,fail){
+  const stop=m=>{say(m);fail();};
+  fetch(API_URL,{method:'POST',body:'getData'})
+    .then(r=>r.json())
+    .then(j=>j.error?stop('Error: '+j.error):ok(j.data))
+    .catch(()=>stop('Data nahi aaya. Internet aur deployment check karo'));
+}
+let busy=0,last='',seen='';
+function show(d){
+  D=d;
+  const keep=[...document.querySelectorAll('.wrap')].map(w=>[w.scrollTop,w.scrollLeft]);
+  opts('fsku','Sab SKU',d.stock.map(r=>r.sku));opts('fgsm','Sab GSM',[...new Set(d.stock.map(r=>r.gsm).filter(Boolean))]);
+  stock();history_();dash();
+  document.querySelectorAll('.wrap').forEach((w,n)=>{if(keep[n]){[w.scrollTop,w.scrollLeft]=keep[n];}});
+}
+function load(){
+  if(busy&&Date.now()-busy<60000)return;
+  busy=Date.now();
+  run(d=>{
+    busy=0;
+    const now=JSON.stringify(d);
+    seen=new Date().toLocaleString('en-IN');
+    if(now!==last){last=now;show(d);}
+    try{localStorage.setItem('imsData',JSON.stringify({time:seen,data:d}));}catch(e){}
+    say(d.stock.length?'Aakhri update: '+seen:'IMS tab me koi SKU nahi mila');
+  },()=>{busy=0;if(seen)say($('msg').textContent+' (purana data: '+seen+')');});
+}
+// app khulte hi pichla data dikhao
+function loadSaved(){
+  try{
+    const c=JSON.parse(localStorage.getItem('imsData'));
+    if(!c||!c.data.stock)return;
+    show(c.data);seen=c.time;say('Purana data ('+seen+'), naya aa raha hai...');
+  }catch(e){}
+}
+function opts(id,all,a){const old=$(id).value;$(id).innerHTML=`<option value="">${all}</option>`+a.map(x=>`<option>${esc(x)}</option>`).join('');$(id).value=old;}
+let showZero=true;
+function stock(){
+  const a=D.stock.filter(r=>match(`${r.sku} ${r.gsm} ${r.inch} ${r.category}`,$('q').value)&&(!$('fsku').value||r.sku===$('fsku').value)&&(!$('fgsm').value||r.gsm==$('fgsm').value)&&(showZero||r.stock!==0||r.sku===$('fsku').value));
+  $('list').innerHTML=`<p><b>Bacha stock: ${num(sum(a.filter(r=>r.unit!=='PCS')))} kg, ${num(sum(a.filter(r=>r.unit==='PCS')))} PCS</b> (${a.length} / ${D.stock.length} SKU, ${a.reduce((t,r)=>t+r.reels,0)} reels)</p>`+`<div class="wrap sheet"><table><tr><th>SKU Code GSM</th><th>INCH</th><th>Category</th><th>Reels</th><th>Link</th><th>Closing Stock [kg]</th></tr>`+a.map(r=>`<tr><td>${esc(r.sku)}</td><td>${r.inch||'-'}</td><td>${esc(r.category)}</td><td>${r.reels}</td><td>${/^https:/.test(r.link)?`<a href="${esc(r.link)}" target="_blank">Open Form</a>`:'-'}</td><td class="${r.stock>0?'has':'nil'}">${r.stock}${r.unit==='PCS'?' PCS':''}</td></tr>`).join('')+'</table></div>';
+}
+function history_(){
+  const from=$('from').value,to=$('to').value;
+  const dmy=s=>s.split('-').reverse().join('/');
+  const a=D.history.filter(r=>(!from||r.date>=from)&&(!to||r.date<=to)&&match(`${r.sku} ${r.type} ${dmy(r.date)}`,$('hq').value)).sort((x,y)=>y.date.localeCompare(x.date));
+  const tot=t=>{const x=a.filter(r=>r.type===t);return `<b>${t}: ${num(x.reduce((s,r)=>s+r.kg,0))} kg</b>, ${x.reduce((s,r)=>s+r.reels,0)} reels`;};
+  $('hsum').innerHTML=`<p>${from&&to&&from>to?'<b>Start date, End date se pehle honi chahiye</b><br>':from||to?(from?dmy(from):'Shuru')+' se '+(to?dmy(to):'ab')+' tak<br>':''}${tot('In')}<br>${tot('Out')}</p>`;
+  $('hlist').innerHTML='<table><tr><th>Date</th><th>SKU</th><th>In/Out</th><th>kg</th><th>Reels</th></tr>'+a.slice(0,500).map(r=>`<tr><td>${dmy(r.date)}</td><td>${esc(r.sku)}</td><td class="${r.type==='Out'?'nil':''}">${esc(r.type)}</td><td>${num(r.kg)}</td><td>${r.reels}</td></tr>`).join('')+'</table>'+(a.length?a.length>500?'<p>Pehli 500 entry dikh rahi hain. Total sabka hai.</p>':'':'<p>Koi entry nahi mili</p>');
+}
+const SIZES=[22,23,24,25,26,27,28,29,30,32,40,42,48,50,34,38,36,20,31,46];
+function dash(){
+  const s=D.stock.filter(r=>r.gsm),g=[...new Set(ORDER.concat(s.map(r=>r.gsm)))];
+  const z=[...new Set(SIZES.concat(s.map(r=>r.inch).sort((a,b)=>a-b)))];
+  for(const [id,k] of [['tr','reels'],['t','stock']]){
+    const tot=a=>num(a.reduce((t,r)=>t+r[k],0));
+    const line=(l,a)=>`<tr><td><b>${l}</b></td>${g.map(x=>{const c=a.filter(r=>r.gsm===x);const low=k==='reels'&&l!=='TOTAL'&&c.some(r=>r.max>0&&r.reels<r.max);return `<td${low?' style="color:var(--bad);font-weight:700"':''}>${tot(c)}</td>`;}).join('')}<td><b>${tot(a)}</b></td></tr>`;
+    $(id).innerHTML=`<tr><th>SIZE (inch)</th>${g.map(x=>`<th>${x} GSM</th>`).join('')}<th>TOTAL</th></tr>`+z.map(i=>line(i,s.filter(r=>r.inch===i))).join('')+line('TOTAL',s);
+  }
+}
+$('zero').onclick=()=>{showZero=!showZero;$('zero').textContent=showZero?'0 stock wale chhupao':'0 stock wale bhi dikhao';stock();};
+$('q').oninput=$('fsku').onchange=$('fgsm').onchange=stock;
+$('hq').oninput=history_;
+$('from').onchange=$('to').onchange=()=>{$('per').value='range';history_();};
+$('per').onchange=()=>{const p=$('per').value;if(p==='range')return;
+  const n=new Date(),y=n.getFullYear(),m=n.getMonth(),mon=n.getDate()-(n.getDay()+6)%7;
+  const s=d=>d.toLocaleDateString('en-CA');
+  const r={all:['',''],day:[s(n),s(n)],week:[s(new Date(y,m,mon)),s(new Date(y,m,mon+6))],month:[s(new Date(y,m,1)),s(new Date(y,m+1,0))]}[p];
+  $('from').value=r[0];$('to').value=r[1];history_();};
+$('refresh').onclick=()=>{say('Data load ho raha hai...');load();};
+$('csv').onclick=()=>{const txt=['tr','t'].map(id=>[...$(id).rows].map(r=>[...r.cells].map(c=>'"'+c.textContent+'"').join(',')).join('\n')).join('\n\n');
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'text/csv'}));a.download='dashboard.csv';a.click();};
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{document.querySelectorAll('nav button').forEach(x=>{x.classList.toggle('on',x===b);$(x.dataset.v).hidden=x!==b;});});
+loadSaved();
+load();
+setInterval(()=>{if(!document.hidden)load();},10000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)load();});
+window.addEventListener('focus',load);
+</script>
+</body></html>
