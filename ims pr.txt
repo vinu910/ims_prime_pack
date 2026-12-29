@@ -39,6 +39,9 @@ nav button.on{background:var(--ink);color:#fff}
 .totals b{display:block;font-size:24px}
 #reel td,#reel th{text-align:left;border-width:0 0 1px;background:#fff;position:static;padding:9px 10px}
 .in{color:#1d7a4c}.out{color:#b5402f}
+.hbar{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;align-items:end}
+.hbar label{margin:0;min-width:0}
+@media(max-width:560px){.hbar{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style></head><body>
 <header>Reel Stock IMS</header>
 <main>
@@ -50,13 +53,18 @@ nav button.on{background:var(--ink);color:#fff}
   <div id="list"></div>
 </section>
 <section id="hist" hidden>
-  <div class="row"><select id="hsku"></select></div>
-  <div class="row"><label style="flex:1">Start date<input id="from" type="date"></label><label style="flex:1">End date<input id="to" type="date"></label></div>
-  <div class="row"><select id="per"><option value="all">Sab data</option><option value="day">Aaj</option><option value="week">Is hafte</option><option value="month">Is mahine</option><option value="range">Apni date</option></select></div>
-  <div class="row"><input id="hq" placeholder="Search: SKU, In, Out, Supplier"></div>
+  <div class="hbar">
+    <label>SKU code<select id="hsku"></select></label>
+    <label>Start date<input id="from" type="date"></label>
+    <label>End date<input id="to" type="date"></label>
+    <label>Samay<select id="per"><option value="all">Sab data</option><option value="day">Aaj</option><option value="week">Is hafte</option><option value="month">Is mahine</option><option value="range">Apni date</option></select></label>
+    <label>Search<input id="hq" placeholder="SKU, In, Out, Supplier"></label>
+    <button id="hxls">Excel download karein</button>
+  </div>
   <div id="hsum"></div>
   <h3>Date wise total</h3><div class="wrap sheet" id="hday"></div>
-  <h3>Har entry</h3><div class="wrap sheet" id="hlist"></div>
+  <h3 class="in">Aaya (In) entries</h3><div class="wrap sheet" id="hin"></div>
+  <h3 class="out">Gaya (Out) entries</h3><div class="wrap sheet" id="hout"></div>
 </section>
 <section id="dash" hidden><div class="row"><button id="csv">CSV download</button></div><h3>Reels (laal = max level se kam)</h3><div class="wrap"><table id="tr"></table></div><h3>Stock kg</h3><div class="wrap"><table id="t"></table></div></section>
 <section id="reel" hidden>
@@ -71,7 +79,8 @@ nav button.on{background:var(--ink);color:#fff}
   <p id="rmsg" role="status"></p>
   <div class="totals" id="rtotals"></div>
   <h3>Date wise total</h3><div class="wrap"><table id="rdaily"></table></div>
-  <h3>Har entry ki detail</h3><div class="wrap"><table id="rdetail"></table></div>
+  <h3 class="in">Aaya (In) entries</h3><div class="wrap"><table id="rin"></table></div>
+  <h3 class="out">Gaya (Out) entries</h3><div class="wrap"><table id="rout"></table></div>
 </section>
 </main>
 <nav><button data-v="stock" class="on">Stock</button><button data-v="hist">History</button><button data-v="dash">Dashboard</button><button data-v="reel">Reel Stock</button></nav>
@@ -129,6 +138,20 @@ function stock(){
 }
 const dmy=s=>s.split('-').reverse().join('/');
 const total=(a,t,k)=>a.filter(r=>r.type===t).reduce((s,r)=>s+Math.abs(Number(r[k])||0),0);
+let hshown=null;
+function historyExcel(){
+  if(!hshown)return say('Pehle data load hone dein.');
+  if(!window.XLSX)return say('Excel library load nahi hui. Internet check karke page refresh karein.');
+  const {sku,from,to,opening,closing,a}=hshown,book=XLSX.utils.book_new();
+  const sheet=(name,data)=>{const w=XLSX.utils.aoa_to_sheet(data);w['!cols']=data[0].map(()=>({wch:18}));XLSX.utils.book_append_sheet(book,w,name);};
+  sheet('Summary',[['SKU',sku||'Sab SKU'],['Start date',from?dmy(from):'Shuru'],['End date',to?dmy(to):'Ab tak'],['Search',$('hq').value||'-'],['Opening stock kg',opening],['Aaya (In) kg',total(a,'In','kg')],['Gaya (Out) kg',total(a,'Out','kg')],['Closing stock kg',closing]]);
+  const g={};
+  a.forEach(r=>(g[r.date+'|'+r.sku]=g[r.date+'|'+r.sku]||[]).push(r));
+  sheet('Date wise',[['Date','SKU','In kg','In reels','Out kg','Out reels']].concat(Object.values(g).map(x=>[dmy(x[0].date),x[0].sku,total(x,'In','kg'),total(x,'In','reels'),total(x,'Out','kg'),total(x,'Out','reels')])));
+  for(const t of ['In','Out'])
+    sheet(t,[['Date','SKU','Kg','Reels','Supplier']].concat(a.filter(r=>r.type===t).map(r=>[dmy(r.date),r.sku,Math.abs(r.kg),Math.abs(r.reels),r.supplier||''])));
+  XLSX.writeFile(book,'history.xlsx');
+}
 function history_(){
   const from=$('from').value,to=$('to').value,sku=$('hsku').value;
   const mine=D.history.filter(r=>!sku||r.sku===sku);
@@ -138,13 +161,17 @@ function history_(){
   const net=x=>total(x,'In','kg')-total(x,'Out','kg');
   const opening=net(mine.filter(r=>from&&r.date<from));
   const closing=opening+net(mine.filter(r=>(!from||r.date>=from)&&(!to||r.date<=to)));
+  hshown={sku,from,to,opening,closing,a};
   const kg=n=>n.toLocaleString('en-IN',{maximumFractionDigits:1});
   $('hsum').innerHTML=`<p>${from&&to&&from>to?'<b>Start date, End date se pehle honi chahiye</b><br>':from||to?(from?dmy(from):'Shuru')+' se '+(to?dmy(to):'ab')+' tak<br>':''}Opening stock: <b>${kg(opening)} kg</b><br>${line('In')}<br>${line('Out')}<br>Closing stock (entries se): <b>${kg(closing)} kg</b>${now?`<br>Abhi ka stock (sheet se): <b>${num(now.stock)} ${now.unit==='PCS'?'PCS':'kg'}</b>`:''}</p>`;
   const g={};
   a.forEach(r=>(g[r.date+'|'+r.sku]=g[r.date+'|'+r.sku]||[]).push(r));
   const table=(head,rows)=>'<table><tr>'+head.map(h=>`<th>${h}</th>`).join('')+'</tr>'+rows.join('')+'</table>'+(rows.length?'':'<p>Koi entry nahi mili</p>');
   $('hday').innerHTML=table(['Date','SKU','In kg','In reels','Out kg','Out reels'],Object.values(g).map(x=>`<tr><td>${dmy(x[0].date)}</td><td>${esc(x[0].sku)}</td><td>${num(total(x,'In','kg'))}</td><td>${total(x,'In','reels')}</td><td>${num(total(x,'Out','kg'))}</td><td>${total(x,'Out','reels')}</td></tr>`));
-  $('hlist').innerHTML=table(['Date','SKU','In/Out','kg','Reels','Supplier'],a.slice(0,500).map(r=>`<tr><td>${dmy(r.date)}</td><td>${esc(r.sku)}</td><td class="${r.type==='Out'?'nil':''}">${esc(r.type)}</td><td>${num(Math.abs(r.kg))}</td><td>${Math.abs(r.reels)}</td><td>${esc(r.supplier||'-')}</td></tr>`))+(a.length>500?'<p>Pehli 500 entry dikh rahi hain. Total sabka hai.</p>':'');
+  for(const [id,t] of [['hin','In'],['hout','Out']]){
+    const b=a.filter(r=>r.type===t);
+    $(id).innerHTML=table(['Date','SKU','kg','Reels','Supplier'],b.slice(0,500).map(r=>`<tr><td>${dmy(r.date)}</td><td>${esc(r.sku)}</td><td>${num(Math.abs(r.kg))}</td><td>${Math.abs(r.reels)}</td><td>${esc(r.supplier||'-')}</td></tr>`))+(b.length>500?'<p>Pehli 500 entry dikh rahi hain. Total sabka hai.</p>':'');
+  }
 }
 const SIZES=[22,23,24,25,26,27,28,29,30,32,40,42,48,50,34,38,36,20,31,46];
 function dash(){
@@ -165,6 +192,7 @@ $('per').onchange=()=>{const p=$('per').value;if(p==='range')return;
   const s=d=>d.toLocaleDateString('en-CA');
   const r={all:['',''],day:[s(n),s(n)],week:[s(new Date(y,m,mon)),s(new Date(y,m,mon+6))],month:[s(new Date(y,m,1)),s(new Date(y,m+1,0))]}[p];
   $('from').value=r[0];$('to').value=r[1];history_();};
+$('hxls').onclick=historyExcel;
 $('refresh').onclick=()=>{say('Data load ho raha hai...');load();};
 $('csv').onclick=()=>{const txt=['tr','t'].map(id=>[...$(id).rows].map(r=>[...r.cells].map(c=>'"'+c.textContent+'"').join(',')).join('\n')).join('\n\n');
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'text/csv'}));a.download='dashboard.csv';a.click();};
@@ -219,7 +247,8 @@ function render(){
   a.forEach(r=>(g[r.date+'|'+r.sku]=g[r.date+'|'+r.sku]||[]).push(r));
   shown={sku,from,to,open,i,o,a,days:Object.values(g)};
   $('rdaily').innerHTML=tbl(['Date','SKU','In kg','In reels','Out kg','Out reels'],Object.values(g).map(x=>`<tr><td>${dmy(x[0].date)}</td><td>${esc(x[0].sku)}</td><td class="in">${n(add(x,'in'))}</td><td class="in">${add(x,'in','reels')}</td><td class="out">${n(add(x,'out'))}</td><td class="out">${add(x,'out','reels')}</td></tr>`));
-  $('rdetail').innerHTML=tbl(['Date','SKU','In/Out','Kg','Reels','Supplier'],a.map(r=>`<tr><td>${dmy(r.date)}</td><td>${esc(r.sku)}</td><td class="${r.type}">${r.type==='in'?'In':'Out'}</td><td>${r.kg?n(r.kg):'kg khali'}</td><td>${r.reels}</td><td>${esc(r.supplier)}</td></tr>`));
+  for(const [id,t] of [['rin','in'],['rout','out']])
+    $(id).innerHTML=tbl(['Date','SKU','Kg','Reels','Supplier'],a.filter(r=>r.type===t).map(r=>`<tr><td>${dmy(r.date)}</td><td>${esc(r.sku)}</td><td>${r.kg?n(r.kg):'kg khali'}</td><td>${r.reels}</td><td>${esc(r.supplier)}</td></tr>`));
 }
 async function loadReel(){
   $('rmsg').textContent='Load ho raha hai...';
@@ -240,7 +269,8 @@ function excel(){
   const sheet=(name,data)=>{const w=XLSX.utils.aoa_to_sheet(data);w['!cols']=data[0].map(()=>({wch:18}));XLSX.utils.book_append_sheet(book,w,name);};
   sheet('Summary',[['SKU',sku||'Sabhi SKU'],['Kis date se',from?dmy(from):'Shuru'],['Kis date tak',to?dmy(to):'Ab tak'],['Opening stock kg',open],['Aaya (In) kg',i],['Gaya (Out) kg',o],['Closing stock kg',open+i-o]]);
   sheet('Date wise',[['Date','SKU','In kg','In reels','Out kg','Out reels']].concat(days.map(x=>[dmy(x[0].date),x[0].sku,add(x,'in'),add(x,'in','reels'),add(x,'out'),add(x,'out','reels')])));
-  sheet('Entries',[['Date','SKU','In/Out','Kg','Reels','Supplier']].concat(a.map(r=>[dmy(r.date),r.sku,r.type==='in'?'In':'Out',r.kg,r.reels,r.supplier])));
+  for(const [name,t] of [['In','in'],['Out','out']])
+    sheet(name,[['Date','SKU','Kg','Reels','Supplier']].concat(a.filter(r=>r.type===t).map(r=>[dmy(r.date),r.sku,r.kg,r.reels,r.supplier])));
   XLSX.writeFile(book,'reel-stock.xlsx');
 }
 $('rxls').onclick=excel;
