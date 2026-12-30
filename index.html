@@ -42,6 +42,15 @@ nav button.on{background:var(--ink);color:#fff}
 .hbar{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;align-items:end}
 .hbar label{margin:0;min-width:0}
 @media(max-width:560px){.hbar{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.reelbtn{width:auto;min-height:32px;min-width:48px;padding:2px 10px;text-decoration:underline}
+dialog{width:min(520px,94vw);max-height:80vh;overflow:auto;border:1px solid var(--line);border-radius:8px;color:var(--ink)}
+/* sab tables Reel Stock jaisi */
+main td,main th,main .sheet td,main .sheet th,main td:first-child{text-align:left;border:0;border-bottom:1px solid var(--line);background:#fff;padding:12px 10px}
+main .sheet .has{background:#b4a7d6}
+main .sheet .nil{background:#ea9999}
+#hist .sheet{max-height:none}
+#hday td:nth-child(3),#hday td:nth-child(4){color:#1d7a4c}
+#hday td:nth-child(5),#hday td:nth-child(6){color:#b5402f}
 </style></head><body>
 <header>Reel Stock IMS</header>
 <main>
@@ -74,6 +83,7 @@ nav button.on{background:var(--ink);color:#fff}
     <label>SKU code<select id="rsku"><option value="">Sabhi SKU</option></select></label>
     <label>Kis date se<input id="rfrom" type="date"></label>
     <label>Kis date tak<input id="rto" type="date"></label>
+    <label>Supplier<select id="rsup"><option value="">Sab supplier</option></select></label>
   </div>
   <div class="row" style="margin-top:10px"><button id="rxls">Excel download karein</button></div>
   <p id="rmsg" role="status"></p>
@@ -83,6 +93,7 @@ nav button.on{background:var(--ink);color:#fff}
   <h3 class="out">Gaya (Out) entries</h3><div class="wrap"><table id="rout"></table></div>
 </section>
 </main>
+<dialog id="rdlg"><div id="rbody"></div><button id="rclose">Band karein</button></dialog>
 <nav><button data-v="stock" class="on">Stock</button><button data-v="hist">History</button><button data-v="dash">Dashboard</button><button data-v="reel">Reel Stock</button></nav>
 <script>
 const $=i=>document.getElementById(i), ORDER=[100,140,200,230,120,250];
@@ -139,6 +150,7 @@ function stock(){
 const dmy=s=>s.split('-').reverse().join('/');
 const total=(a,t,k)=>a.filter(r=>r.type===t).reduce((s,r)=>s+Math.abs(Number(r[k])||0),0);
 let hshown=null;
+const reelBtn=(n,x,t)=>n?`<button class="reelbtn" data-d="${x[0].date}" data-s="${esc(x[0].sku)}" data-t="${t}">${n}</button>`:'0';
 function historyExcel(){
   if(!hshown)return say('Pehle data load hone dein.');
   if(!window.XLSX)return say('Excel library load nahi hui. Internet check karke page refresh karein.');
@@ -167,7 +179,7 @@ function history_(){
   const g={};
   a.forEach(r=>(g[r.date+'|'+r.sku]=g[r.date+'|'+r.sku]||[]).push(r));
   const table=(head,rows)=>'<table><tr>'+head.map(h=>`<th>${h}</th>`).join('')+'</tr>'+rows.join('')+'</table>'+(rows.length?'':'<p>Koi entry nahi mili</p>');
-  $('hday').innerHTML=table(['Date','SKU','In kg','In reels','Out kg','Out reels'],Object.values(g).map(x=>`<tr><td>${dmy(x[0].date)}</td><td>${esc(x[0].sku)}</td><td>${num(total(x,'In','kg'))}</td><td>${total(x,'In','reels')}</td><td>${num(total(x,'Out','kg'))}</td><td>${total(x,'Out','reels')}</td></tr>`));
+  $('hday').innerHTML=table(['Date','SKU','In kg','In reels','Out kg','Out reels'],Object.values(g).map(x=>`<tr><td>${dmy(x[0].date)}</td><td>${esc(x[0].sku)}</td><td>${num(total(x,'In','kg'))}</td><td>${reelBtn(total(x,'In','reels'),x,'in')}</td><td>${num(total(x,'Out','kg'))}</td><td>${reelBtn(total(x,'Out','reels'),x,'out')}</td></tr>`));
   for(const [id,t] of [['hin','In'],['hout','Out']]){
     const b=a.filter(r=>r.type===t);
     $(id).innerHTML=table(['Date','SKU','kg','Reels','Supplier'],b.slice(0,500).map(r=>`<tr><td>${dmy(r.date)}</td><td>${esc(r.sku)}</td><td>${num(Math.abs(r.kg))}</td><td>${Math.abs(r.reels)}</td><td>${esc(r.supplier||'-')}</td></tr>`))+(b.length>500?'<p>Pehli 500 entry dikh rahi hain. Total sabka hai.</p>':'');
@@ -238,15 +250,17 @@ const add=(a,t,k='kg')=>a.filter(r=>r.type===t).reduce((s,r)=>s+r[k],0);
 const tbl=(h,b)=>'<tr>'+h.map(x=>'<th>'+x+'</th>').join('')+'</tr>'+(b.join('')||'<tr><td colspan="'+h.length+'">Koi entry nahi mili</td></tr>');
 function render(){
   const sku=$('rsku').value,from=$('rfrom').value,to=$('rto').value;
-  const mine=rows.filter(r=>!sku||r.sku===sku);
+  const sup=$('rsup').value;
+  const mine=rows.filter(r=>(!sku||r.sku===sku)&&(!sup||r.supplier===sup));
   const a=mine.filter(r=>(!from||r.date>=from)&&(!to||r.date<=to));
   const old=mine.filter(r=>from&&r.date<from),open=add(old,'in')-add(old,'out'),i=add(a,'in'),o=add(a,'out');
   $('rtotals').innerHTML=[['Opening stock',open,''],['Aaya (In)',i,'in'],['Gaya (Out)',o,'out'],['Closing stock',open+i-o,'']]
     .map(([t,v,c])=>`<div class="${c}">${t}<b>${n(v)} kg</b></div>`).join('');
+  if(sup)$('rtotals').innerHTML=`<div class="in">${esc(sup)} se aaya<b>${n(i)} kg</b></div><div class="in">Reels<b>${add(a,'in','reels')}</b></div>`;
   const g={};
   a.forEach(r=>(g[r.date+'|'+r.sku]=g[r.date+'|'+r.sku]||[]).push(r));
-  shown={sku,from,to,open,i,o,a,days:Object.values(g)};
-  $('rdaily').innerHTML=tbl(['Date','SKU','In kg','In reels','Out kg','Out reels'],Object.values(g).map(x=>`<tr><td>${dmy(x[0].date)}</td><td>${esc(x[0].sku)}</td><td class="in">${n(add(x,'in'))}</td><td class="in">${add(x,'in','reels')}</td><td class="out">${n(add(x,'out'))}</td><td class="out">${add(x,'out','reels')}</td></tr>`));
+  shown={sku,sup,from,to,open,i,o,a,days:Object.values(g)};
+  $('rdaily').innerHTML=tbl(['Date','SKU','In kg','In reels','Out kg','Out reels'],Object.values(g).map(x=>`<tr><td>${dmy(x[0].date)}</td><td>${esc(x[0].sku)}</td><td class="in">${n(add(x,'in'))}</td><td class="in">${reelBtn(add(x,'in','reels'),x,'in')}</td><td class="out">${n(add(x,'out'))}</td><td class="out">${reelBtn(add(x,'out','reels'),x,'out')}</td></tr>`));
   for(const [id,t] of [['rin','in'],['rout','out']])
     $(id).innerHTML=tbl(['Date','SKU','Kg','Reels','Supplier'],a.filter(r=>r.type===t).map(r=>`<tr><td>${dmy(r.date)}</td><td>${esc(r.sku)}</td><td>${r.kg?n(r.kg):'kg khali'}</td><td>${r.reels}</td><td>${esc(r.supplier)}</td></tr>`));
 }
@@ -258,6 +272,7 @@ async function loadReel(){
       kg:Math.abs(Number(r[4])||0),reels:Math.abs(Number(r[5])||0),supplier:String(r[7]||'').trim()}))
       .filter(r=>r.sku&&r.date&&(r.type==='in'||r.type==='out')).sort((x,y)=>x.date.localeCompare(y.date));
     opts('rsku','Sabhi SKU',[...new Set(items.map(r=>String(r[0]||'').trim()).filter(Boolean).concat(rows.map(r=>r.sku)))]);
+    opts('rsup','Sab supplier',[...new Set(rows.map(r=>r.supplier).filter(Boolean))].sort());
     $('rmsg').textContent=rows.length+' entries load hui.';
     render();
   }catch(e){$('rmsg').textContent='Data load nahi hua ('+e.message+'). Sheet ki sharing check karein.';}
@@ -265,17 +280,47 @@ async function loadReel(){
 function excel(){
   if(!shown)return $('rmsg').textContent='Pehle data load hone dein.';
   if(!window.XLSX)return $('rmsg').textContent='Excel library load nahi hui. Internet check karke page refresh karein.';
-  const {sku,from,to,open,i,o,a,days}=shown,book=XLSX.utils.book_new();
+  const {sku,sup,from,to,open,i,o,a,days}=shown,book=XLSX.utils.book_new();
   const sheet=(name,data)=>{const w=XLSX.utils.aoa_to_sheet(data);w['!cols']=data[0].map(()=>({wch:18}));XLSX.utils.book_append_sheet(book,w,name);};
-  sheet('Summary',[['SKU',sku||'Sabhi SKU'],['Kis date se',from?dmy(from):'Shuru'],['Kis date tak',to?dmy(to):'Ab tak'],['Opening stock kg',open],['Aaya (In) kg',i],['Gaya (Out) kg',o],['Closing stock kg',open+i-o]]);
+  sheet('Summary',[['SKU',sku||'Sabhi SKU'],['Kis date se',from?dmy(from):'Shuru'],['Kis date tak',to?dmy(to):'Ab tak'],['Supplier',sup||'Sab supplier']].concat(sup?[['Aaya (In) kg',i],['Aaye reels',add(a,'in','reels')]]:[['Opening stock kg',open],['Aaya (In) kg',i],['Gaya (Out) kg',o],['Closing stock kg',open+i-o]]));
   sheet('Date wise',[['Date','SKU','In kg','In reels','Out kg','Out reels']].concat(days.map(x=>[dmy(x[0].date),x[0].sku,add(x,'in'),add(x,'in','reels'),add(x,'out'),add(x,'out','reels')])));
   for(const [name,t] of [['In','in'],['Out','out']])
     sheet(name,[['Date','SKU','Kg','Reels','Supplier']].concat(a.filter(r=>r.type===t).map(r=>[dmy(r.date),r.sku,r.kg,r.reels,r.supplier])));
   XLSX.writeFile(book,'reel-stock.xlsx');
 }
+// reels par click: har reel ka weight
+function stamp(v){
+  const m=String(v).match(/^Date\(([\d,]+)\)/);
+  if(m){const p=m[1].split(',').map(Number);p[1]++;while(p.length<6)p.push(0);return p.join('-');}
+  const t=String(v).match(/^(\d+)\/(\d+)\/(\d+)\s+(\d+):(\d+):(\d+)/);
+  return t?[t[3],t[2],t[1],t[4],t[5],t[6]].map(Number).join('-'):String(v);
+}
+async function showReels(d,sku,type){
+  const same=(r,t)=>String(r[1]).trim()===sku&&String(t).trim().toLowerCase()===type;
+  $('rbody').innerHTML='<p>Load ho raha hai...</p>';
+  $('rdlg').showModal();
+  try{
+    const [manual,form,raw]=await Promise.all(['In/Out (Manual)','In/Out (Form)','In/Out'].map(readSheet));
+    const lines=[];let reels=0;
+    const sup=$('reel').hidden?'':$('rsup').value;
+    manual.concat(form).filter(r=>same(r,r[2])&&iso(r[3]||r[0])===d&&(!sup||String(r[7]||'').trim()===sup)).forEach(r=>{
+      reels+=Math.abs(Number(r[5])||0);
+      // form wali entry ke alag-alag weight "In/Out" tab mein hain
+      const src=raw.find(x=>same(x,x[3])&&stamp(x[0])===stamp(r[0]));
+      const w=src?src.slice(5,16).filter(v=>v!=='').map(v=>Math.abs(Number(v))):[];
+      (w.length?w:[Math.abs(Number(r[4])||0)]).forEach(kg=>lines.push({kg,supplier:r[7]||''}));
+    });
+    const kg=lines.reduce((t,l)=>t+l.kg,0);
+    $('rbody').innerHTML=`<h3>${esc(sku)}<br>${dmy(d)}, ${type==='in'?'Aaya (In)':'Gaya (Out)'}</h3>`+
+      `<p><b>${reels} reels, ${n(kg)} kg</b>${lines.length!==reels?`<br><span class="out">Sheet mein ${reels} reels likhe hain, par weight ${lines.length} hi alag-alag darj hain.</span>`:''}</p>`+
+      '<div class="wrap"><table>'+tbl(['No.','Weight kg','Supplier'],lines.map((l,i)=>`<tr><td>${i+1}</td><td>${l.kg?n(l.kg):'khali'}</td><td>${esc(l.supplier||'-')}</td></tr>`))+'</table></div>';
+  }catch(e){$('rbody').innerHTML='<p>Data load nahi hua ('+esc(e.message)+'). Sheet ki sharing check karein.</p>';}
+}
+document.addEventListener('click',e=>{const b=e.target.closest('.reelbtn');if(b)showReels(b.dataset.d,b.dataset.s,b.dataset.t);});
+$('rclose').onclick=()=>$('rdlg').close();
 $('rxls').onclick=excel;
 $('rload').onclick=loadReel;
-$('rsku').onchange=$('rfrom').onchange=$('rto').onchange=render;
+$('rsku').onchange=$('rfrom').onchange=$('rto').onchange=$('rsup').onchange=render;
 loadReel();
 })();
 </script>
