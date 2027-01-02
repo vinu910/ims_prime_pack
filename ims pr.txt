@@ -88,6 +88,7 @@ main .sheet .nil{background:#ea9999}
   <div class="row" style="margin-top:10px"><button id="rxls">Excel download karein</button></div>
   <p id="rmsg" role="status"></p>
   <div class="totals" id="rtotals"></div>
+  <h3 id="rbalh">Bacha hua maal (reel wise)</h3><div class="wrap" style="max-height:50vh"><table id="rbal"></table></div>
   <h3>Date wise total</h3><div class="wrap"><table id="rdaily"></table></div>
   <h3 class="in">Aaya (In) entries</h3><div class="wrap"><table id="rin"></table></div>
   <h3 class="out">Gaya (Out) entries</h3><div class="wrap"><table id="rout"></table></div>
@@ -150,6 +151,25 @@ function stock(){
 const dmy=s=>s.split('-').reverse().join('/');
 const total=(a,t,k)=>a.filter(r=>r.type===t).reduce((s,r)=>s+Math.abs(Number(r[k])||0),0);
 let hshown=null;
+const kgNum=v=>Math.abs(Number(String(v).replace(/,/g,'').trim())||0);
+const kgParts=v=>String(v).split('/').filter(x=>x.trim()!=='');
+// "Party Wise with Qty" ke weight (Reel Stock load hone par bharte hain)
+let PARTY=[];
+// Entry mein reels zyada aur weight kam hon, to kam wala weight "Party Wise with Qty" se lete hain
+function fillParty(r){
+  const p=kgParts(r.kg),reels=kgNum(r.reels);
+  if(String(r.type).trim().toLowerCase()!=='in'||p.length<2||p.length>=reels)return r;
+  const list=PARTY.filter(x=>x.sku===String(r.sku).trim()&&x.supplier===String(r.supplier||'').trim()).map(x=>x.kg);
+  const left=list.slice();
+  const allFound=p.every(v=>{const i=left.indexOf(kgNum(v));if(i<0)return false;left.splice(i,1);return true;});
+  return allFound&&left.length===reels-p.length?{...r,kg:list.join('/')}:r;
+}
+// "100/50/90" wali entry ko har reel ki alag row banata hai
+function splitReels(r){
+  const p=kgParts(r.kg),reels=kgNum(r.reels);
+  if(p.length<2)return [{...r,kg:kgNum(r.kg),reels}];
+  return Array.from({length:Math.max(p.length,reels)},(_,i)=>({...r,kg:i<p.length?kgNum(p[i]):0,reels:i<reels?1:0}));
+}
 const reelBtn=(n,x,t)=>n?`<button class="reelbtn" data-d="${x[0].date}" data-s="${esc(x[0].sku)}" data-t="${t}">${n}</button>`:'0';
 function historyExcel(){
   if(!hshown)return say('Pehle data load hone dein.');
@@ -166,7 +186,7 @@ function historyExcel(){
 }
 function history_(){
   const from=$('from').value,to=$('to').value,sku=$('hsku').value;
-  const mine=D.history.filter(r=>!sku||r.sku===sku);
+  const mine=D.history.filter(r=>!sku||r.sku===sku).map(fillParty).flatMap(splitReels);
   const a=mine.filter(r=>(!from||r.date>=from)&&(!to||r.date<=to)&&match(`${r.sku} ${r.type} ${dmy(r.date)} ${r.supplier||''}`,$('hq').value)).sort((x,y)=>y.date.localeCompare(x.date));
   const line=t=>`<b>${t==='In'?'Aaya (In)':'Gaya (Out)'}: ${num(total(a,t,'kg'))} kg</b>, ${total(a,t,'reels')} reels`;
   const now=D.stock.find(r=>r.sku===sku);
@@ -220,8 +240,10 @@ window.addEventListener('focus',load);
 // Reel Stock page: data seedha Google Sheet se (sheet "Anyone with the link: Viewer" honi chahiye)
 (()=>{
 const SHEET_ID='1BHIatRo6kG7cG0mHmUPpaoU9av0EpVHkfmLyyYiGx4c';
-const TABS=['Item List','In/Out (Manual)','In/Out (Form)'];
-let rows=[],jobs=0,shown=null;
+const TABS=['Item List','Web Manual','Web Form'];
+let rows=[],jobs=0,shown=null,bal=[];
+// "Kg 010 + 100 [A]" wale text ko reel wise todta hai
+const parseParty=t=>[...String(t).matchAll(/Kg\s+([^\[]*)\[([^\]]*)\]/g)].flatMap(m=>m[1].split(/[+\/]/).filter(w=>w.trim()).map(w=>({supplier:m[2].trim(),kg:Number(w.trim())||0})));
 function readSheet(name){
   return new Promise((resolve,reject)=>{
     const cb='gv'+(++jobs),tag=document.createElement('script');
@@ -230,7 +252,8 @@ function readSheet(name){
     const timer=setTimeout(()=>fail('jawab nahi aaya'),20000);
     window[cb]=res=>{
       if(res.status==='error')return fail('error');
-      if(!/sku/i.test(res.table.cols[name==='Item List'?0:1].label))return fail('tab nahi mila');
+      if(!/sku/i.test(res.table.cols[name==='Item List'||name==='IMS'?0:1].label))return fail('tab nahi mila');
+      if(/^Web /.test(name)&&!/in\/out/i.test(res.table.cols[2].label))return fail('tab nahi mila, reelSetup chalayein');
       done();resolve(res.table.rows.map(r=>r.c.map(c=>c&&c.v!=null?c.v:'')));
     };
     tag.onerror=()=>fail('sheet khul nahi rahi');
@@ -259,7 +282,10 @@ function render(){
   if(sup)$('rtotals').innerHTML=`<div class="in">${esc(sup)} se aaya<b>${n(i)} kg</b></div><div class="in">Reels<b>${add(a,'in','reels')}</b></div>`;
   const g={};
   a.forEach(r=>(g[r.date+'|'+r.sku]=g[r.date+'|'+r.sku]||[]).push(r));
-  shown={sku,sup,from,to,open,i,o,a,days:Object.values(g)};
+  const left=bal.filter(r=>(!sku||r.sku===sku)&&(!sup||r.supplier===sup));
+  $('rbalh').textContent=`Bacha hua maal: ${left.length} reel, ${n(left.reduce((t,r)=>t+r.kg,0))} kg`;
+  $('rbal').innerHTML=tbl(['SKU','Supplier','Reel no.','Kg'],left.map(r=>`<tr><td>${esc(r.sku)}</td><td>${esc(r.supplier)}</td><td>${r.no}</td><td>${n(r.kg)}</td></tr>`));
+  shown={left,sku,sup,from,to,open,i,o,a,days:Object.values(g)};
   $('rdaily').innerHTML=tbl(['Date','SKU','In kg','In reels','Out kg','Out reels'],Object.values(g).map(x=>`<tr><td>${dmy(x[0].date)}</td><td>${esc(x[0].sku)}</td><td class="in">${n(add(x,'in'))}</td><td class="in">${reelBtn(add(x,'in','reels'),x,'in')}</td><td class="out">${n(add(x,'out'))}</td><td class="out">${reelBtn(add(x,'out','reels'),x,'out')}</td></tr>`));
   for(const [id,t] of [['rin','in'],['rout','out']])
     $(id).innerHTML=tbl(['Date','SKU','Kg','Reels','Supplier'],a.filter(r=>r.type===t).map(r=>`<tr><td>${dmy(r.date)}</td><td>${esc(r.sku)}</td><td>${r.kg?n(r.kg):'kg khali'}</td><td>${r.reels}</td><td>${esc(r.supplier)}</td></tr>`));
@@ -268,8 +294,19 @@ async function loadReel(){
   $('rmsg').textContent='Load ho raha hai...';
   try{
     const [items,...logs]=await Promise.all(TABS.map(readSheet));
-    rows=logs.flat().map(r=>({sku:String(r[1]||'').trim(),type:String(r[2]||'').trim().toLowerCase(),date:iso(r[3]||r[0]),
-      kg:Math.abs(Number(r[4])||0),reels:Math.abs(Number(r[5])||0),supplier:String(r[7]||'').trim()}))
+    const ims=await readSheet('IMS');
+    // har reel ka asli weight "In/Out" tab se
+    const key=(t,s,y)=>stamp(t)+'|'+String(s).trim()+'|'+String(y).trim().toLowerCase();
+    const map=new Map((await readSheet('In/Out')).map(x=>[key(x[0],x[1],x[3]),x.slice(5,16).join('/').split(/[\/+]/).filter(v=>v.trim()!=='')]));
+    const full=logs.flat().map(r=>{
+      const w=map.get(key(r[0],r[1],r[2]));
+      if(!w||!w.length||w.length!==kgNum(r[5]))return r;
+      const c=r.slice();c[4]=w.join('/');return c;
+    });
+    bal=ims.flatMap(r=>parseParty(r[10]).map((p,i)=>({...p,sku:String(r[0]).trim(),no:i+1})));
+    PARTY=bal;history_();
+    rows=full.map(r=>({sku:String(r[1]||'').trim(),type:String(r[2]||'').trim().toLowerCase(),date:iso(r[3]||r[0]),
+      kg:r[4],reels:r[5],supplier:String(r[7]||'').trim()})).map(fillParty).flatMap(splitReels)
       .filter(r=>r.sku&&r.date&&(r.type==='in'||r.type==='out')).sort((x,y)=>x.date.localeCompare(y.date));
     opts('rsku','Sabhi SKU',[...new Set(items.map(r=>String(r[0]||'').trim()).filter(Boolean).concat(rows.map(r=>r.sku)))]);
     opts('rsup','Sab supplier',[...new Set(rows.map(r=>r.supplier).filter(Boolean))].sort());
@@ -280,12 +317,13 @@ async function loadReel(){
 function excel(){
   if(!shown)return $('rmsg').textContent='Pehle data load hone dein.';
   if(!window.XLSX)return $('rmsg').textContent='Excel library load nahi hui. Internet check karke page refresh karein.';
-  const {sku,sup,from,to,open,i,o,a,days}=shown,book=XLSX.utils.book_new();
+  const {left,sku,sup,from,to,open,i,o,a,days}=shown,book=XLSX.utils.book_new();
   const sheet=(name,data)=>{const w=XLSX.utils.aoa_to_sheet(data);w['!cols']=data[0].map(()=>({wch:18}));XLSX.utils.book_append_sheet(book,w,name);};
   sheet('Summary',[['SKU',sku||'Sabhi SKU'],['Kis date se',from?dmy(from):'Shuru'],['Kis date tak',to?dmy(to):'Ab tak'],['Supplier',sup||'Sab supplier']].concat(sup?[['Aaya (In) kg',i],['Aaye reels',add(a,'in','reels')]]:[['Opening stock kg',open],['Aaya (In) kg',i],['Gaya (Out) kg',o],['Closing stock kg',open+i-o]]));
   sheet('Date wise',[['Date','SKU','In kg','In reels','Out kg','Out reels']].concat(days.map(x=>[dmy(x[0].date),x[0].sku,add(x,'in'),add(x,'in','reels'),add(x,'out'),add(x,'out','reels')])));
   for(const [name,t] of [['In','in'],['Out','out']])
     sheet(name,[['Date','SKU','Kg','Reels','Supplier']].concat(a.filter(r=>r.type===t).map(r=>[dmy(r.date),r.sku,r.kg,r.reels,r.supplier])));
+  sheet('Bacha maal',[['SKU','Supplier','Reel no.','Kg']].concat(left.map(r=>[r.sku,r.supplier,r.no,r.kg])));
   XLSX.writeFile(book,'reel-stock.xlsx');
 }
 // reels par click: har reel ka weight
@@ -300,15 +338,16 @@ async function showReels(d,sku,type){
   $('rbody').innerHTML='<p>Load ho raha hai...</p>';
   $('rdlg').showModal();
   try{
-    const [manual,form,raw]=await Promise.all(['In/Out (Manual)','In/Out (Form)','In/Out'].map(readSheet));
+    const [manual,form,raw]=await Promise.all(['Web Manual','Web Form','In/Out'].map(readSheet));
     const lines=[];let reels=0;
     const sup=$('reel').hidden?'':$('rsup').value;
     manual.concat(form).filter(r=>same(r,r[2])&&iso(r[3]||r[0])===d&&(!sup||String(r[7]||'').trim()===sup)).forEach(r=>{
-      reels+=Math.abs(Number(r[5])||0);
+      reels+=kgNum(r[5]);
+      const parts=kgParts(fillParty({sku:r[1],type:r[2],kg:r[4],reels:r[5],supplier:r[7]}).kg);
       // form wali entry ke alag-alag weight "In/Out" tab mein hain
       const src=raw.find(x=>same(x,x[3])&&stamp(x[0])===stamp(r[0]));
-      const w=src?src.slice(5,16).filter(v=>v!=='').map(v=>Math.abs(Number(v))):[];
-      (w.length?w:[Math.abs(Number(r[4])||0)]).forEach(kg=>lines.push({kg,supplier:r[7]||''}));
+      const w=parts.length>1?parts.map(kgNum):src?src.slice(5,16).filter(v=>v!=='').map(kgNum):[];
+      (w.length?w:[kgNum(r[4])]).forEach(kg=>lines.push({kg,supplier:r[7]||''}));
     });
     const kg=lines.reduce((t,l)=>t+l.kg,0);
     $('rbody').innerHTML=`<h3>${esc(sku)}<br>${dmy(d)}, ${type==='in'?'Aaya (In)':'Gaya (Out)'}</h3>`+
